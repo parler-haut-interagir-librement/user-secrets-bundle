@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=5cef1773f0f192b3c3042c1793f4f291b649dc492fbe6b589f66259890d0500a -->
+<!-- phil-dev source-sha256=e9f8eb228ccf64fd11e9b192ebb1f47c4f7d392aa024d49555f4a374ba074010 -->
 # Installation
 
 ## Prérequis
@@ -89,19 +89,53 @@ La table `phil_user_secret` a pour clé `owner` et `name` ; elle contient `servi
 justificatif que le propriétaire a donné, qu'un nouvel enregistrement change et qu'une actualisation garde.
 
 Sur MySQL et MariaDB, dont les collations par défaut confondent la casse et les accents, `owner` et `name` prennent
-`utf8mb4_bin` : les propriétaires `Alice` et `alice` sont deux propriétaires. Les autres plateformes comparent déjà les
+`utf8mb4_0900_bin` sur MySQL (8.0.17 ou plus récent) et `utf8mb4_nopad_bin` sur MariaDB : les propriétaires `Alice`
+et `alice` sont deux propriétaires. Les autres plateformes comparent déjà les
 chaînes exactement. Une ligne que le stockage rend pour un autre propriétaire est tout de même traitée comme absente :
 une table sous une autre collation ne confond jamais deux propriétaires.
+
+### Migrer depuis 0.3
+
+Sur MySQL et MariaDB, `bin/console doctrine:migrations:diff` change la collation de `owner` et de `name`, qui était
+`utf8mb4_bin`. Les deux comparent octet par octet et aucune des colonnes ne contient d'espace : aucune clé ne change.
+
+**Les secrets rangés sous une adresse courriel ou un nom d'utilisateur** — la documentation employait
+`getUserIdentifier()` — passent à l'identifiant de `DataSubjectUser::dataSubjectIdentifier()`, compte par compte, avant
+que les gens n'en stockent de nouveaux. Un `UPDATE` de la colonne `owner` les rendrait illisibles, puisque le
+propriétaire est scellé avec la valeur : lisez chacun sous l'ancien propriétaire et stockez-le sous le nouveau.
+
+```php
+foreach ($repository->ofOwner($old) as $row) {               // StoredSecretRepository, $old the former owner
+    if (null === $row->revokedAt()) {
+        $credential = $secrets->reveal(SecretAccess::forTaskOf($old, 'owner migration'), $row->name());
+        $secrets->store($new, $row->name(), $row->service(), $credential);
+    }
+
+    $repository->remove($row);
+}
+```
+
+Supprimez l'ancienne ligne avec `StoredSecretRepository::remove()`, comme ici, jamais avec `UserSecrets::remove()`, qui
+révoquerait auprès du service le jeton tout juste copié. Une adresse a pu passer à quelqu'un d'autre depuis : un secret
+plus vieux que le compte qui tient l'adresse aujourd'hui appartient à son ancien titulaire, alors supprimez-le avec
+`UserSecrets::remove()` au lieu de le copier.
+
+**Un jeton n'est plus actualisé dans une transaction** : `accessToken()` y lève `RefreshInTransaction` quand une
+actualisation est due. Appelez-la avant le début de la transaction ; voir
+[Jetons OAuth](oauth-tokens.md#pas-dans-une-transaction).
+
+**Un stockage à vous** implémente `StoredSecretRepository::inTransaction()` : si ce qu'il enregistre pourrait encore
+être annulé ; `false` pour un stockage sans transactions.
 
 ### Migrer depuis 0.2
 
 `bin/console doctrine:migrations:diff` ajoute la colonne facultative `consent` et, sur MySQL et MariaDB, change la
-collation de `owner` et de `name`. Sous l'ancienne collation, deux lignes ne pouvaient différer par la casse seule : le
-changement ne peut donc pas échouer sur un doublon. Un secret qu'un propriétaire différant par la casse a enregistré
-par-dessus la ligne d'un autre a été scellé pour celui qui l'a enregistré et ne s'ouvre plus : une rotation vers une
-nouvelle clé maîtresse ouvre chaque secret et liste ceux qui ne s'ouvrent pas, par propriétaire et par nom
-([rotation des clés](encryption.md)) ; demandez à leurs propriétaires de les enregistrer de nouveau. Une ligne sans
-consentement en prend un à son prochain enregistrement.
+collation de `owner` et de `name`. Sous l'ancienne collation, deux lignes ne pouvaient différer par la casse seule :
+le changement ne peut donc pas échouer sur un doublon. Un secret qu'un propriétaire différant par la casse a
+enregistré par-dessus la ligne d'un autre a été scellé pour celui qui l'a enregistré et ne s'ouvre plus :
+`bin/console phil:user-secrets:verify` liste ceux qui ne s'ouvrent pas, par propriétaire et par nom
+([vérification](encryption.md#vérifier-que-chaque-secret-souvre)) ; demandez à leurs propriétaires de les enregistrer
+de nouveau. Une ligne sans consentement en prend un à son prochain enregistrement.
 
 ### Les instants en UTC
 

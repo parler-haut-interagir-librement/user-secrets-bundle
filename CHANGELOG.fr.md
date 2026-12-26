@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=9b7bbab6f0e43ebe15152aba6e4c777763c1ec6719b176ac641b176611d402ab -->
+<!-- phil-dev source-sha256=aaf822643c318876ffd16fc72d08c55d3ae17ef4c0612b58287a72327ede5528 -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,39 @@
 Tous les changements notables de `phil/user-secrets-bundle` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.4.0-alpha - 2026-12-26
+
+### Sécurité
+
+- La documentation rangeait les secrets sous `getUserIdentifier()`, souvent une adresse courriel : un effacement par le
+  bundle de vie privée les laissait en place, et le titulaire suivant de l'adresse les obtenait. Elle prend maintenant
+  l'identifiant de `DataSubjectUser::dataSubjectIdentifier()`, et `UserSecrets::store()` refuse un propriétaire qui
+  contient un `@` : l'[installation](doc/fr/installation.md#migrer-depuis-03) dit comment déplacer les secrets déjà
+  rangés.
+- Avec Doctrine, un secret supprimé pendant l'actualisation de son jeton était quand même remis à la tâche.
+- Un jeton obtenu pendant que son secret était révoqué, supprimé ou effacé est aussi révoqué auprès de son service :
+  seul l'ancien l'était, et l'autorisation pouvait y rester ouverte.
+- `SecretValue` ne montre plus sa valeur dans `dump()` ni dans le profileur.
+
+### Ajouté
+
+- `RefreshInTransaction`, levée par `accessToken()` quand une actualisation est due dans une transaction, avant l'appel
+  au service : une annulation ramenait un jeton d'actualisation que le service avait consommé.
+
+- `phil:user-secrets:verify` ouvre chaque secret, quelle que soit sa clé, sans rien écrire, et liste par propriétaire, par
+  nom et par clé maîtresse ceux qui ne s'ouvrent pas. Jusqu'ici, seule une rotation vers une nouvelle clé les donnait.
+  Depuis le code, `SecretVerification::verify()` rend un `VerificationReport`.
+
+### Modifié
+
+- `StoredSecretRepository` gagne `inTransaction()`, qu'un stockage à vous implémente.
+- Sur MySQL et MariaDB, `BinaryKeysListener` associe `owner` et `name` en `utf8mb4_0900_bin`, qui demande MySQL
+  8.0.17, et en `utf8mb4_nopad_bin` sur MariaDB, et non plus en `utf8mb4_bin`, comme les autres clés de la famille.
+  Lancez `doctrine:migrations:diff` ; aucune clé ne change, puisqu'aucune des deux colonnes n'a jamais contenu
+  d'espace.
+- Les dépendances de développement acceptent `phil/privacy-bundle` 0.7, la version mineure qu'ouvre sa branche
+  principale, ainsi que 0.6.
 
 ## 0.3.0-alpha - 2026-12-15
 
